@@ -1,0 +1,50 @@
+name: compute-server
+
+# Runs the compute server against a local chain and a fake RunPod.
+on:
+  push:
+    paths: ['server/**', 'contracts/**', '.github/workflows/compute-server.yml']
+  pull_request:
+    paths: ['server/**', 'contracts/**']
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Get forge-std
+        working-directory: contracts
+        run: git clone --depth 1 --branch v1.9.4 https://github.com/foundry-rs/forge-std lib/forge-std
+      - name: Contract tests
+        working-directory: contracts
+        run: forge test --match-contract ComputeEscrowTest -vv
+      - name: Start anvil and deploy
+        working-directory: contracts
+        run: |
+          anvil --silent &
+          sleep 2
+          # anvil test accounts: 0 deployer, 1 operator, 2 buyer, 3 treasury
+          PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
+          OPERATOR=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
+          TREASURY=0x90F79bf6EB2c4f870365E785982E1f101E93b906 \
+          forge script script/DeployCompute.s.sol:DeployCompute --rpc-url http://127.0.0.1:8545 --broadcast | tee deploy.log
+          echo "ESCROW_ADDRESS=$(grep -E '^ *ComputeEscrow ' deploy.log | awk '{print $NF}')" >> "$GITHUB_ENV"
+          echo "USDC_ADDRESS=$(grep -E '^ *USDC ' deploy.log | awk '{print $NF}')" >> "$GITHUB_ENV"
+      - name: Install server
+        working-directory: server
+        run: npm install --no-audit --no-fund
+      - name: End-to-end test
+        working-directory: server
+        env:
+          RPC_URL: http://127.0.0.1:8545
+          OPERATOR_PRIVATE_KEY: '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'
+          BUYER_KEY: '0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a'
+          TREASURY: '0x90F79bf6EB2c4f870365E785982E1f101E93b906'
+        run: npm test

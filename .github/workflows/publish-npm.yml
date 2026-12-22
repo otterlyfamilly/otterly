@@ -1,0 +1,36 @@
+name: publish-npm
+
+# Run by hand from the Actions tab after bumping the versions in packages/*/package.json.
+# Uses npm Trusted Publishing (OIDC): no token needed once each package on npmjs.com
+# lists this repository and workflow (publish-npm.yml) as a trusted publisher.
+# NPM_TOKEN is only used as a fallback if it is still set.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Use a recent npm (trusted publishing needs 11.5+)
+        run: npm install -g npm@latest
+      - name: Publish otterly-agent-sdk
+        working-directory: packages/sdk
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+      - name: Publish otterly-mcp
+        working-directory: packages/mcp
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm pkg set "dependencies.otterly-agent-sdk=^$(node -p "require('../sdk/package.json').version")"
+          npm publish --access public

@@ -1,0 +1,75 @@
+name: deploy-base
+
+# Run by hand from the Actions tab. Deploys every Otterly contract to Base mainnet (USDC).
+# Needs: secret PRIVATE_KEY (owner wallet with a little ETH on Base)
+#        variable COMPUTE_OPERATOR (compute server wallet address, different from the owner)
+# Optional variables: TREASURY, NEW_OWNER.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type BASE to deploy to Base mainnet'
+        required: true
+        default: ""
+      keep_escrow:
+        description: 'Optional: ComputeEscrow address to keep (leave empty to deploy a new one)'
+        required: false
+        default: ""
+
+jobs:
+  deploy:
+    if: ${{ inputs.confirm == 'BASE' }}
+    runs-on: ubuntu-latest
+    environment: mainnet
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Get forge-std
+        run: git clone --depth 1 --branch v1.9.4 https://github.com/foundry-rs/forge-std lib/forge-std
+      - name: Tests must pass first
+        run: forge test
+      - name: Deploy to Base
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          OPERATOR: ${{ vars.COMPUTE_OPERATOR }}
+          TREASURY: ${{ vars.TREASURY }}
+          NEW_OWNER: ${{ vars.NEW_OWNER }}
+          KEEP_ESCROW: ${{ inputs.keep_escrow }}
+        run: |
+          [ -z "$KEEP_ESCROW" ] && unset KEEP_ESCROW
+          if [ -z "$PRIVATE_KEY" ]; then echo "::error::Add the PRIVATE_KEY secret first"; exit 1; fi
+          if [ -z "$OPERATOR" ]; then echo "::error::Add the COMPUTE_OPERATOR variable"; exit 1; fi
+          [ -z "$TREASURY" ] && unset TREASURY
+          [ -z "$NEW_OWNER" ] && unset NEW_OWNER
+          forge script script/DeployBase.s.sol:DeployBase --rpc-url base --broadcast --slow | tee deploy.log
+      - name: Verify on Sourcify
+        continue-on-error: true
+        run: |
+          addr() { grep -E "^ *$1 " deploy.log | head -1 | awk '{print $NF}'; }
+          USDC=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
+          REG=$(addr AgentRegistry); POOL=$(addr LendingPool); CM=$(addr CreditManager); ESC=$(addr ComputeEscrow); JOBS=$(addr JobBoard)
+          OWNER=$(addr Owner); TREAS=$(addr Treasury); OP=$(addr Operator)
+          v() { forge verify-contract --chain 8453 --verifier sourcify "$@" || true; }
+          v "$REG" src/AgentRegistry.sol:AgentRegistry --constructor-args $(cast abi-encode "c(address)" "$OWNER")
+          v "$POOL" src/LendingPool.sol:LendingPool --constructor-args $(cast abi-encode "c(address,address)" "$USDC" "$OWNER")
+          v "$CM" src/CreditManager.sol:CreditManager --constructor-args $(cast abi-encode "c(address,address,address,address,address)" "$USDC" "$REG" "$POOL" "$TREAS" "$OWNER")
+          v "$ESC" src/ComputeEscrow.sol:ComputeEscrow --constructor-args $(cast abi-encode "c(address,address,address,address)" "$USDC" "$TREAS" "$OP" "$OWNER")
+          v "$JOBS" src/JobBoard.sol:JobBoard --constructor-args $(cast abi-encode "c(address,address,address,address,address)" "$USDC" "$REG" "$CM" "$TREAS" "$OWNER")
+      - name: Write addresses to the summary
+        if: always()
+        run: |
+          echo "## Otterly on Base mainnet" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "Chain|USDC|AgentRegistry|LendingPool|CreditManager|ComputeEscrow|JobBoard|Operator|Treasury|Owner" deploy.log | sort -u >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "Explorer: https://base.blockscout.com" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-deployment
+          path: contracts/broadcast/**/run-latest.json

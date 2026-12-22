@@ -1,0 +1,81 @@
+name: agent-tools
+
+# End-to-end test of the SDK and MCP server against a local chain with the contracts deployed.
+on:
+  push:
+    paths: ["packages/**", "contracts/**", "server/**", ".github/workflows/agent-tools.yml"]
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    env:
+      RPC_URL: http://127.0.0.1:8545
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Start local chain
+        run: |
+          anvil --silent &
+          for i in $(seq 1 30); do cast block-number --rpc-url $RPC_URL >/dev/null 2>&1 && break; sleep 1; done
+
+      - name: Deploy contracts locally
+        working-directory: contracts
+        env:
+          PRIVATE_KEY: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+        run: |
+          git clone --depth 1 --branch v1.9.4 https://github.com/foundry-rs/forge-std lib/forge-std
+          forge script script/Deploy.s.sol:Deploy --rpc-url $RPC_URL --broadcast | tee deploy.log
+          addr() { grep -E "^ *$1 " deploy.log | awk '{print $NF}'; }
+          USDC=$(addr USDC); REG=$(addr AgentRegistry); POOL=$(addr LendingPool); CM=$(addr CreditManager)
+          # compute escrow (operator = anvil account 5, treasury = account 6) on the same mock USDC
+          USDC_ADDRESS=$USDC OPERATOR=0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc TREASURY=0x976EA74026E726554dB657fA54763abd0C3a0aa9 \
+            forge script script/DeployCompute.s.sol:DeployCompute --rpc-url $RPC_URL --broadcast | tee compute.log
+          ESC=$(grep -E "^ *ComputeEscrow " compute.log | awk '{print $NF}')
+          JOBS=$(forge create src/JobBoard.sol:JobBoard --rpc-url $RPC_URL --private-key $PRIVATE_KEY --broadcast \
+            --constructor-args $USDC $REG $CM 0x976EA74026E726554dB657fA54763abd0C3a0aa9 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 | grep "Deployed to" | awk '{print $NF}')
+          echo "JobBoard $JOBS"
+          echo "OTTERLY_ADDRESSES={\"usdc\":\"$USDC\",\"registry\":\"$REG\",\"pool\":\"$POOL\",\"creditManager\":\"$CM\",\"computeEscrow\":\"$ESC\",\"jobBoard\":\"$JOBS\"}" >> "$GITHUB_ENV"
+
+      - name: Install SDK
+        working-directory: packages/sdk
+        run: npm install --no-audit --no-fund
+
+      - name: SDK end-to-end test
+        working-directory: packages/sdk
+        run: npm test
+
+      - name: Install MCP server
+        working-directory: packages/mcp
+        run: npm install --no-audit --no-fund
+
+      - name: MCP end-to-end test
+        working-directory: packages/mcp
+        env:
+          AGENT_KEY: "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
+        run: npm test
+
+      - name: Install compute server
+        working-directory: server
+        run: npm install --no-audit --no-fund
+
+      - name: SDK GPU and Work board end-to-end test
+        working-directory: packages/sdk
+        env:
+          OPERATOR_KEY: "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba"
+        run: npm run test:compute
+
+      - name: x402 end-to-end test
+        working-directory: packages/sdk
+        run: |
+          X402_USDC=$(cd ../../contracts && forge create src/mocks/MockUSDC3009.sol:MockUSDC3009 --rpc-url $RPC_URL --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 --broadcast | grep "Deployed to" | awk '{print $NF}')
+          echo "MockUSDC3009 $X402_USDC"
+          X402_USDC=$X402_USDC npm run test:x402

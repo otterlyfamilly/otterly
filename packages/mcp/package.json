@@ -1,0 +1,33 @@
+{
+  "name": "otterly-mcp",
+  "version": "0.6.0",
+  "description": "MCP server that lets an AI agent borrow and repay USDC, rent GPUs and take paid jobs on Otterly (Base).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/otterlyfamily/otterly.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://otterly.family",
+  "type": "module",
+  "bin": {
+    "otterly-mcp": "index.js"
+  },
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "otterly-agent-sdk": "file:../sdk",
+    "viem": "^2.21.0",
+    "zod": "^3.23.0"
+  },
+  "scripts": {
+    "test": "node test/mcp.mjs"
+  }
+}

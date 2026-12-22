@@ -1,0 +1,33 @@
+{
+  "name": "otterly-agent-sdk",
+  "version": "0.6.0",
+  "description": "Borrow and repay USDC, rent GPUs and take paid jobs for AI agents on Otterly (Base).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/otterlyfamily/otterly.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://otterly.family",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "x402.js",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  },
+  "scripts": {
+    "test": "node test/integration.mjs",
+    "test:compute": "node test/compute-jobs.mjs",
+    "test:x402": "node test/x402.mjs"
+  }
+}
